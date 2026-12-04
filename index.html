@@ -13,7 +13,7 @@
 <header class="head"><h1>STOCK V5 - OPERASIONAL STORE</h1><p>Input Stock OH, report komplain customer, dan barang ketinggalan</p></header>
 <div class="layout">
 <aside class="side"><h3>MENU OPERASIONAL</h3><nav class="nav">
-<button class="active" data-page="TPL">Stock OH TPL</button><button data-page="NONFOOD">Stock NONFOOD</button><button data-page="COMPLAINT">Report Komplain Customer</button><button data-page="LEFT">Barang Ketinggalan</button>
+<button class="active" data-page="TPL">Stock OH TPL</button><button data-page="NONFOOD">Stock NONFOOD</button><button data-page="DATABASE">Database</button><button data-page="COMPLAINT">Report Komplain Customer</button><button data-page="LEFT">Barang Ketinggalan</button>
 </nav></aside>
 <section class="content">
 <div id="stockPage" class="panel">
@@ -22,6 +22,18 @@
 <div id="stockStatus" class="status">Pilih tanggal untuk menampilkan data.</div><div class="summary" id="summary"></div>
 </div>
 <div class="tablewrap"><table><thead><tr><th>Kode</th><th>Nama Barang</th><th>Satuan</th><th>Akhir</th><th>OH</th><th>Selisih</th><th>Aksi</th></tr></thead><tbody id="stockRows"><tr><td colspan="7" class="empty">Belum ada data.</td></tr></tbody></table></div>
+</div>
+<div id="databasePage" class="panel hidden">
+<h2 style="margin-top:0">DATABASE STOCK ONHAND</h2>
+<div class="toolbar">
+<div class="field"><label for="databaseDate">PILIH TANGGAL DATABASE</label><select id="databaseDate"><option value="">Memuat tanggal...</option></select></div>
+<div class="field"><label for="databaseSearch">CARI ITEM</label><input id="databaseSearch" placeholder="Kode / nama barang / satuan"></div>
+<button class="primary" id="loadDatabase">Tampilkan Data</button>
+<button class="secondary" id="reloadDatabase">Muat Ulang</button>
+</div>
+<div id="databaseStatus" class="status">Pilih tanggal pada header DATABASE.</div>
+<div id="databaseSummary" class="summary"></div>
+<div class="tablewrap"><table><thead><tr><th>Kode Barang</th><th>Nama Barang</th><th>Satuan</th><th>Selisih</th></tr></thead><tbody id="databaseRows"><tr><td colspan="4" class="empty">Pilih tanggal untuk menampilkan item.</td></tr></tbody></table></div>
 </div>
 <div id="reportPage" class="panel hidden">
 <h2 id="reportTitle" style="margin-top:0">Report Komplain Customer</h2>
@@ -165,6 +177,33 @@ async function exportStockPdf(){
 }
 
 
+
+let databaseDates=[];
+async function loadDatabaseDates(){
+  $('databaseStatus').textContent='Memuat daftar tanggal dari header DATABASE...';
+  try{
+    const r=await api('getDatabaseItemsByDate',{date:''});
+    databaseDates=r.dates||[];
+    $('databaseDate').innerHTML=databaseDates.length
+      ?databaseDates.map(x=>`<option value="${esc(x.date)}">${esc(x.label)}</option>`).join('')
+      :'<option value="">Belum ada tanggal pada DATABASE</option>';
+    if(databaseDates.length){$('databaseDate').value=databaseDates[databaseDates.length-1].date;await loadDatabaseItems()}
+    else {$('databaseStatus').textContent='Belum ada kolom tanggal di DATABASE.';$('databaseRows').innerHTML='<tr><td colspan="4" class="empty">DATABASE belum memiliki histori tanggal.</td></tr>'}
+  }catch(e){$('databaseStatus').textContent='Gagal memuat tanggal: '+e.message}
+}
+async function loadDatabaseItems(){
+  const date=$('databaseDate').value,search=$('databaseSearch').value.trim();
+  if(!date){$('databaseStatus').textContent='Pilih tanggal terlebih dahulu.';return}
+  $('databaseStatus').textContent='Memuat item DATABASE untuk '+date+'...';
+  try{
+    const r=await api('getDatabaseItemsByDate',{date,search});
+    const rows=r.items||[];
+    $('databaseRows').innerHTML=rows.length?rows.map(x=>`<tr><td>${esc(x.kode)}</td><td><b>${esc(x.nama)}</b></td><td>${esc(x.satuan)}</td><td class="num ${Number(x.selisih)<0?'negative':Number(x.selisih)>0?'positive':''}">${fmt(x.selisih)}</td></tr>`).join(''):'<tr><td colspan="4" class="empty">Tidak ada item yang cocok untuk tanggal/pencarian ini.</td></tr>';
+    $('databaseSummary').innerHTML=`<span class="pill">Tanggal: <b>${esc(r.label||dateDisplay(date))}</b></span><span class="pill">Total item: <b>${rows.length}</b></span>`;
+    $('databaseStatus').textContent=`Menampilkan ${rows.length} item dari DATABASE untuk tanggal ${r.label||dateDisplay(date)}.`;
+  }catch(e){$('databaseStatus').textContent='Gagal memuat DATABASE: '+e.message}
+}
+
 function dateDisplay(s){if(!s)return '—';const a=String(s).split('-');return a.length===3?a[2]+'/'+a[1]+'/'+a[0]:s}
 async function loadLeftHistory(){
   const args={type:'LEFT',startDate:$('historyStart').value,endDate:$('historyEnd').value,search:$('historySearch').value.trim()};
@@ -225,12 +264,12 @@ async function submitPickup(){
   finally{btn.disabled=false;btn.textContent='Simpan Pengambilan & Ubah Status'}
 }
 
-function switchPage(p){page=p;document.querySelectorAll('.nav button').forEach(b=>b.classList.toggle('active',b.dataset.page===p));const isStock=p==='TPL'||p==='NONFOOD';$('stockPage').classList.toggle('hidden',!isStock);$('reportPage').classList.toggle('hidden',isStock);if(isStock){loadStock()}else{const comp=p==='COMPLAINT';$('reportTitle').textContent=comp?'Report Komplain Customer':'Barang Ketinggalan';$('detailLabel').textContent=comp?'JENIS KOMPLAIN':'JENIS BARANG KETINGGALAN';$('detail').placeholder=comp?'Tuliskan jenis komplain':'Tuliskan nama/jenis barang';$('reportDate').value=$('stockDate').value||today();$('leftHistory').classList.toggle('hidden',comp);$('complaintHistory').classList.toggle('hidden',!comp);resetForm();if(comp){$('complaintStart').value='';$('complaintEnd').value='';loadComplaintHistory()}else{$('historyStart').value='';$('historyEnd').value='';loadLeftHistory()}}}
+function switchPage(p){page=p;document.querySelectorAll('.nav button').forEach(b=>b.classList.toggle('active',b.dataset.page===p));const isStock=p==='TPL'||p==='NONFOOD',isDatabase=p==='DATABASE';$('stockPage').classList.toggle('hidden',!isStock);$('databasePage').classList.toggle('hidden',!isDatabase);$('reportPage').classList.toggle('hidden',isStock||isDatabase);if(isStock){loadStock()}else if(isDatabase){loadDatabaseDates()}else{const comp=p==='COMPLAINT';$('reportTitle').textContent=comp?'Report Komplain Customer':'Barang Ketinggalan';$('detailLabel').textContent=comp?'JENIS KOMPLAIN':'JENIS BARANG KETINGGALAN';$('detail').placeholder=comp?'Tuliskan jenis komplain':'Tuliskan nama/jenis barang';$('reportDate').value=$('stockDate').value||today();$('leftHistory').classList.toggle('hidden',comp);$('complaintHistory').classList.toggle('hidden',!comp);resetForm();if(comp){$('complaintStart').value='';$('complaintEnd').value='';loadComplaintHistory()}else{$('historyStart').value='';$('historyEnd').value='';loadLeftHistory()}}}
 function resetForm(){photoFile=null;$('reportForm').reset();$('photoPreview').src='';$('photoPreview').classList.add('hidden');$('reportStatus').textContent=''}
 function readFile(file){if(!file)return; if(file.size>7*1024*1024){alert('Ukuran foto maksimal 7 MB.');return}photoFile=file;const u=URL.createObjectURL(file);$('photoPreview').src=u;$('photoPreview').classList.remove('hidden')}
 function fileToBase64(file){return new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(String(r.result).split(',')[1]);r.onerror=reject;r.readAsDataURL(file)})}
 async function postReport(status){const type=page==='COMPLAINT'?'COMPLAINT':'LEFT';const payload={type,date:$('reportDate').value,status,tableNo:$('tableNo').value.trim(),detail:$('detail').value.trim(),note:$('note').value.trim()};if(!payload.date)return alert('Tanggal laporan wajib dipilih.');if(status!=='AMAN'&&(!payload.tableNo||!payload.detail))return alert('Nomor meja dan jenis laporan wajib diisi.');if(photoFile){payload.photoBase64=await fileToBase64(photoFile);payload.photoMime=photoFile.type||'image/jpeg'}$('submitReport').disabled=true;$('safeBtn').disabled=true;$('reportStatus').textContent='Mengirim laporan dan menyimpan foto...';try{const response=await fetch(API_URL,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify(payload)});const result=await response.json();if(!result.ok)throw new Error(result.error||'Gagal menyimpan laporan');$('reportStatus').textContent=result.data.message+(result.data.photoUrl?' Foto tersimpan di Google Drive.':'');resetForm()}catch(e){$('reportStatus').textContent='Gagal menyimpan: '+e.message+' Pastikan backend sudah di-deploy ulang dan izin akses sudah diberikan.'}finally{$('submitReport').disabled=false;$('safeBtn').disabled=false}}
-document.querySelectorAll('.nav button').forEach(b=>b.addEventListener('click',()=>switchPage(b.dataset.page)));$('loadStock').onclick=loadStock;$('reloadStock').onclick=loadStock;$('exportPdf').onclick=exportStockPdf;$('saveAllOH').onclick=saveAllOH;$('stockRows').onclick=e=>{if(e.target.dataset.save!==undefined)saveOH(Number(e.target.dataset.save));if(e.target.dataset.del!==undefined)saveOH(Number(e.target.dataset.del),true)};$('cameraBtn').onclick=()=>$('cameraInput').click();$('galleryBtn').onclick=()=>$('galleryInput').click();$('cameraInput').onchange=e=>readFile(e.target.files[0]);$('galleryInput').onchange=e=>readFile(e.target.files[0]);$('reportForm').onsubmit=e=>{e.preventDefault();postReport('REPORT')};$('safeBtn').onclick=()=>{if(confirm('Catat bahwa tidak ada komplain/barang ketinggalan pada tanggal ini?'))postReport('AMAN')};$('clearForm').onclick=resetForm;$('loadLeftHistory').onclick=loadLeftHistory;$('loadComplaintHistory').onclick=loadComplaintHistory;$('leftHistoryRows').onclick=e=>{const b=e.target.closest('[data-pickup]');if(b)openPickup(b.dataset.pickup)};$('clearSignature').onclick=clearSignature;
+document.querySelectorAll('.nav button').forEach(b=>b.addEventListener('click',()=>switchPage(b.dataset.page)));$('loadStock').onclick=loadStock;$('reloadStock').onclick=loadStock;$('loadDatabase').onclick=loadDatabaseItems;$('reloadDatabase').onclick=loadDatabaseDates;$('databaseDate').onchange=loadDatabaseItems;$('databaseSearch').oninput=()=>loadDatabaseItems();$('exportPdf').onclick=exportStockPdf;$('saveAllOH').onclick=saveAllOH;$('stockRows').onclick=e=>{if(e.target.dataset.save!==undefined)saveOH(Number(e.target.dataset.save));if(e.target.dataset.del!==undefined)saveOH(Number(e.target.dataset.del),true)};$('cameraBtn').onclick=()=>$('cameraInput').click();$('galleryBtn').onclick=()=>$('galleryInput').click();$('cameraInput').onchange=e=>readFile(e.target.files[0]);$('galleryInput').onchange=e=>readFile(e.target.files[0]);$('reportForm').onsubmit=e=>{e.preventDefault();postReport('REPORT')};$('safeBtn').onclick=()=>{if(confirm('Catat bahwa tidak ada komplain/barang ketinggalan pada tanggal ini?'))postReport('AMAN')};$('clearForm').onclick=resetForm;$('loadLeftHistory').onclick=loadLeftHistory;$('loadComplaintHistory').onclick=loadComplaintHistory;$('leftHistoryRows').onclick=e=>{const b=e.target.closest('[data-pickup]');if(b)openPickup(b.dataset.pickup)};$('clearSignature').onclick=clearSignature;
 $('openPickupCamera').onclick=()=>$('pickupCamera').click();
 $('openPickupGallery').onclick=()=>$('pickupGallery').click();
 $('pickupCamera').onchange=e=>{const f=e.target.files&&e.target.files[0];if(f){if(f.size>7*1024*1024){alert('Ukuran foto maksimal 7 MB.');e.target.value='';return}window.pickupEvidenceFile=f;$('pickupGallery').value='';$('pickupPhotoName').textContent='Foto kamera: '+f.name}};
