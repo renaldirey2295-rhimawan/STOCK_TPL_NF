@@ -43,7 +43,18 @@
 <button class="primary" id="loadLeftHistory">Tampilkan Riwayat</button>
 </div>
 <div id="historyCount" class="history-count">Riwayat belum dimuat.</div>
-<div class="history-wrap"><table class="history-table"><thead><tr><th>Tanggal</th><th>No Meja</th><th>Barang Ketinggalan</th><th>Keterangan</th><th>Foto</th></tr></thead><tbody id="leftHistoryRows"><tr><td colspan="5" class="empty">Belum ada riwayat ditampilkan.</td></tr></tbody></table></div>
+<div class="history-wrap"><table class="history-table"><thead><tr><th>Tanggal</th><th>No Meja</th><th>Barang Ketinggalan</th><th>Keterangan</th><th>Foto Laporan</th><th>Status</th><th>Bukti Pengambilan</th><th>Aksi</th></tr></thead><tbody id="leftHistoryRows"><tr><td colspan="8" class="empty">Belum ada riwayat ditampilkan.</td></tr></tbody></table></div>
+<div id="pickupForm" class="pickup-form hidden">
+<h3 style="margin:0 0 8px">Konfirmasi Pengambilan Barang</h3>
+<div id="pickupSelected" class="status"></div>
+<div class="pickup-grid">
+<div class="field"><label for="claimantName">NAMA CUSTOMER / PENGAMBIL</label><input id="claimantName" placeholder="Nama orang yang mengambil barang"></div>
+<div class="field"><label for="pickupPhoto">FOTO BUKTI PENGAMBILAN</label><input id="pickupPhoto" type="file" accept="image/*" capture="environment"></div>
+<div class="field" style="grid-column:1/-1"><label>TANDA TANGAN DIGITAL CUSTOMER</label><canvas id="signaturePad" class="signature-pad" width="900" height="360"></canvas><small style="color:var(--muted)">Minta customer membubuhkan tanda tangan pada area di atas.</small></div>
+</div>
+<div class="pickup-actions"><button type="button" class="secondary" id="clearSignature">Hapus Tanda Tangan</button><button type="button" class="save" id="confirmPickup">Simpan Pengambilan & Ubah Status</button><button type="button" class="secondary" id="cancelPickup">Batal</button></div>
+<div id="pickupStatus" class="status"></div>
+</div>
 </div>
 </div>
 </section></div></main>
@@ -141,10 +152,47 @@ async function loadLeftHistory(){
   $('historyCount').textContent='Memuat riwayat...';
   try{
     const result=await api('getOperationalReportHistory',args);
-    const rows=result.items||[];
+    const rows=result.items||[];window.leftHistoryItems=rows;
     $('historyCount').textContent='Total '+rows.length+' laporan barang ketinggalan.';
-    $('leftHistoryRows').innerHTML=rows.length?rows.map(x=>`<tr><td>${esc(dateDisplay(x.date))}</td><td>${esc(x.tableNo||'—')}</td><td><b>${esc(x.detail||'—')}</b></td><td>${esc(x.note||'—')}</td><td>${x.photoUrl?`<a class="history-photo" href="${esc(x.photoUrl)}" target="_blank" rel="noopener">Lihat Foto</a>`:'—'}</td></tr>`).join(''):'<tr><td colspan="5" class="empty">Tidak ada laporan barang ketinggalan pada rentang tanggal/pencarian ini.</td></tr>';
+    $('leftHistoryRows').innerHTML=rows.length?rows.map(x=>`<tr><td>${esc(dateDisplay(x.date))}</td><td>${esc(x.tableNo||'—')}</td><td><b>${esc(x.detail||'—')}</b></td><td>${esc(x.note||'—')}</td><td>${x.photoUrl?`<a class="history-photo" href="${esc(x.photoUrl)}" target="_blank" rel="noopener">Lihat Foto</a>`:'—'}</td><td><b style="color:${x.pickupStatus==='SUDAH DIAMBIL'?'#128a55':'#a66b00'}">${esc(x.pickupStatus||'BELUM DIAMBIL')}</b></td><td>${x.signatureUrl?`<a class="history-photo" href="${esc(x.signatureUrl)}" target="_blank" rel="noopener">Tanda Tangan</a>`:'—'}${x.pickupPhotoUrl?`<br><a class="history-photo" href="${esc(x.pickupPhotoUrl)}" target="_blank" rel="noopener">Foto Pengambilan</a>`:''}</td><td>${x.pickupStatus==='SUDAH DIAMBIL'?'Selesai':`<button type="button" class="primary" data-pickup="${x.row}">Proses Pengambilan</button>`}</td></tr>`).join(''):'<tr><td colspan="8" class="empty">Tidak ada laporan barang ketinggalan pada rentang tanggal/pencarian ini.</td></tr>';
   }catch(e){$('historyCount').textContent='Gagal memuat riwayat: '+e.message}
+}
+
+
+let selectedPickupRow=null,signatureDirty=false,signatureCtx=null,drawing=false;
+function initSignaturePad(){
+  const canvas=$('signaturePad');if(!canvas||canvas.dataset.ready==='1')return;
+  signatureCtx=canvas.getContext('2d');signatureCtx.lineWidth=4;signatureCtx.lineCap='round';signatureCtx.lineJoin='round';signatureCtx.strokeStyle='#172033';
+  const point=e=>{const r=canvas.getBoundingClientRect();return {x:(e.clientX-r.left)*canvas.width/r.width,y:(e.clientY-r.top)*canvas.height/r.height}};
+  canvas.addEventListener('pointerdown',e=>{drawing=true;signatureDirty=true;canvas.setPointerCapture(e.pointerId);const p=point(e);signatureCtx.beginPath();signatureCtx.moveTo(p.x,p.y)});
+  canvas.addEventListener('pointermove',e=>{if(!drawing)return;const p=point(e);signatureCtx.lineTo(p.x,p.y);signatureCtx.stroke()});
+  ['pointerup','pointercancel','lostpointercapture'].forEach(n=>canvas.addEventListener(n,()=>{drawing=false}));
+  canvas.dataset.ready='1';
+}
+function clearSignature(){const c=$('signaturePad');if(!c)return;const ctx=c.getContext('2d');ctx.clearRect(0,0,c.width,c.height);signatureDirty=false}
+function openPickup(row){
+  selectedPickupRow=Number(row);const found=(window.leftHistoryItems||[]).find(x=>Number(x.row)===selectedPickupRow);
+  if(!found)return alert('Data riwayat tidak ditemukan. Muat ulang riwayat.');
+  $('pickupSelected').textContent=`Tanggal ${dateDisplay(found.date)} | Meja ${found.tableNo||'—'} | ${found.detail||'—'}`;
+  $('claimantName').value='';$('pickupPhoto').value='';$('pickupStatus').textContent='';clearSignature();
+  $('pickupForm').classList.remove('hidden');initSignaturePad();$('pickupForm').scrollIntoView({behavior:'smooth',block:'start'});
+}
+async function submitPickup(){
+  const claimant=$('claimantName').value.trim(),file=$('pickupPhoto').files[0],canvas=$('signaturePad');
+  if(!selectedPickupRow)return alert('Pilih laporan barang ketinggalan terlebih dahulu.');
+  if(!claimant)return alert('Nama customer/pengambil wajib diisi.');
+  if(!signatureDirty)return alert('Tanda tangan digital wajib diisi.');
+  if(!file)return alert('Foto bukti pengambilan wajib diunggah.');
+  if(file.size>7*1024*1024)return alert('Ukuran foto maksimal 7 MB.');
+  if(!confirm('Simpan bukti pengambilan dan ubah status menjadi SUDAH DIAMBIL?'))return;
+  const btn=$('confirmPickup');btn.disabled=true;btn.textContent='Menyimpan...';$('pickupStatus').textContent='Mengunggah tanda tangan dan foto bukti ke Google Drive...';
+  try{
+    const payload={action:'RECORD_LEFT_PICKUP',row:selectedPickupRow,claimantName:claimant,signatureBase64:canvas.toDataURL('image/png').split(',')[1],photoBase64:await fileToBase64(file),photoMime:file.type||'image/jpeg'};
+    const response=await fetch(API_URL,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify(payload)});
+    const result=await response.json();if(!result.ok)throw new Error(result.error||'Gagal menyimpan bukti pengambilan.');
+    $('pickupStatus').textContent=result.data.message;$('pickupForm').classList.add('hidden');selectedPickupRow=null;await loadLeftHistory();
+  }catch(e){$('pickupStatus').textContent='Gagal menyimpan: '+e.message}
+  finally{btn.disabled=false;btn.textContent='Simpan Pengambilan & Ubah Status'}
 }
 
 function switchPage(p){page=p;document.querySelectorAll('.nav button').forEach(b=>b.classList.toggle('active',b.dataset.page===p));const isStock=p==='TPL'||p==='NONFOOD';$('stockPage').classList.toggle('hidden',!isStock);$('reportPage').classList.toggle('hidden',isStock);if(isStock){loadStock()}else{const comp=p==='COMPLAINT';$('reportTitle').textContent=comp?'Report Komplain Customer':'Barang Ketinggalan';$('detailLabel').textContent=comp?'JENIS KOMPLAIN':'JENIS BARANG KETINGGALAN';$('detail').placeholder=comp?'Tuliskan jenis komplain':'Tuliskan nama/jenis barang';$('reportDate').value=$('stockDate').value||today();$('leftHistory').classList.toggle('hidden',comp);resetForm();if(!comp){$('historyStart').value='';$('historyEnd').value='';loadLeftHistory()}}}
@@ -152,5 +200,5 @@ function resetForm(){photoFile=null;$('reportForm').reset();$('photoPreview').sr
 function readFile(file){if(!file)return; if(file.size>7*1024*1024){alert('Ukuran foto maksimal 7 MB.');return}photoFile=file;const u=URL.createObjectURL(file);$('photoPreview').src=u;$('photoPreview').classList.remove('hidden')}
 function fileToBase64(file){return new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(String(r.result).split(',')[1]);r.onerror=reject;r.readAsDataURL(file)})}
 async function postReport(status){const type=page==='COMPLAINT'?'COMPLAINT':'LEFT';const payload={type,date:$('reportDate').value,status,tableNo:$('tableNo').value.trim(),detail:$('detail').value.trim(),note:$('note').value.trim()};if(!payload.date)return alert('Tanggal laporan wajib dipilih.');if(status!=='AMAN'&&(!payload.tableNo||!payload.detail))return alert('Nomor meja dan jenis laporan wajib diisi.');if(photoFile){payload.photoBase64=await fileToBase64(photoFile);payload.photoMime=photoFile.type||'image/jpeg'}$('submitReport').disabled=true;$('safeBtn').disabled=true;$('reportStatus').textContent='Mengirim laporan dan menyimpan foto...';try{const response=await fetch(API_URL,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify(payload)});const result=await response.json();if(!result.ok)throw new Error(result.error||'Gagal menyimpan laporan');$('reportStatus').textContent=result.data.message+(result.data.photoUrl?' Foto tersimpan di Google Drive.':'');resetForm()}catch(e){$('reportStatus').textContent='Gagal menyimpan: '+e.message+' Pastikan backend sudah di-deploy ulang dan izin akses sudah diberikan.'}finally{$('submitReport').disabled=false;$('safeBtn').disabled=false}}
-document.querySelectorAll('.nav button').forEach(b=>b.addEventListener('click',()=>switchPage(b.dataset.page)));$('loadStock').onclick=loadStock;$('reloadStock').onclick=loadStock;$('exportPdf').onclick=exportStockPdf;$('saveAllOH').onclick=saveAllOH;$('stockRows').onclick=e=>{if(e.target.dataset.save!==undefined)saveOH(Number(e.target.dataset.save));if(e.target.dataset.del!==undefined)saveOH(Number(e.target.dataset.del),true)};$('cameraBtn').onclick=()=>$('cameraInput').click();$('galleryBtn').onclick=()=>$('galleryInput').click();$('cameraInput').onchange=e=>readFile(e.target.files[0]);$('galleryInput').onchange=e=>readFile(e.target.files[0]);$('reportForm').onsubmit=e=>{e.preventDefault();postReport('REPORT')};$('safeBtn').onclick=()=>{if(confirm('Catat bahwa tidak ada komplain/barang ketinggalan pada tanggal ini?'))postReport('AMAN')};$('clearForm').onclick=resetForm;$('loadLeftHistory').onclick=loadLeftHistory;$('stockDate').value=today();$('reportDate').value=today();loadStock();
+document.querySelectorAll('.nav button').forEach(b=>b.addEventListener('click',()=>switchPage(b.dataset.page)));$('loadStock').onclick=loadStock;$('reloadStock').onclick=loadStock;$('exportPdf').onclick=exportStockPdf;$('saveAllOH').onclick=saveAllOH;$('stockRows').onclick=e=>{if(e.target.dataset.save!==undefined)saveOH(Number(e.target.dataset.save));if(e.target.dataset.del!==undefined)saveOH(Number(e.target.dataset.del),true)};$('cameraBtn').onclick=()=>$('cameraInput').click();$('galleryBtn').onclick=()=>$('galleryInput').click();$('cameraInput').onchange=e=>readFile(e.target.files[0]);$('galleryInput').onchange=e=>readFile(e.target.files[0]);$('reportForm').onsubmit=e=>{e.preventDefault();postReport('REPORT')};$('safeBtn').onclick=()=>{if(confirm('Catat bahwa tidak ada komplain/barang ketinggalan pada tanggal ini?'))postReport('AMAN')};$('clearForm').onclick=resetForm;$('loadLeftHistory').onclick=loadLeftHistory;$('leftHistoryRows').onclick=e=>{const b=e.target.closest('[data-pickup]');if(b)openPickup(b.dataset.pickup)};$('clearSignature').onclick=clearSignature;$('confirmPickup').onclick=submitPickup;$('cancelPickup').onclick=()=>{$('pickupForm').classList.add('hidden');selectedPickupRow=null};$('stockDate').value=today();$('reportDate').value=today();loadStock();
 </script></body></html>
